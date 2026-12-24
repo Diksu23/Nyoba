@@ -196,7 +196,9 @@ const UNDANGAN = {
     { tahun: "2026", judul: "Lamaran",          teks: "Dua keluarga bertemu, dan hari baik pun ditetapkan." }
   ],
   rekening: [{ bank: "BCA", no: "1234567890", an: "Bima Pratama" }],   // kosongkan [] bila tidak dipakai
-  musik: "",                                      // contoh: "musik/lagu.mp3" (kosong = tanpa musik)
+  musik: "",
+  pinSalt: "dbb08a85db11684c",
+  pinHash: "79f5dd6a5a287974109249b13a2ed2287c04882f3b98445fe7ec00887c176d1b",
   wa: "6281234567890"                             // nomor mempelai, tujuan RSVP
 };
 /* =============================================================================== */
@@ -289,6 +291,54 @@ function onOpen() {
   document.addEventListener("keydown", e => { if (e.key === "ArrowRight") show(cur + 1); if (e.key === "ArrowLeft") show(cur - 1); if (e.key === " " && cur < 6 && e.target === document.body) { e.preventDefault(); setPause(!document.body.classList.contains("paused")); } });
 }
 /* ===== Inti (sama untuk kedua desain, tidak perlu diubah) ===== */
+const PINMOD = (() => {
+  const enc = new TextEncoder(), ID = "pin_" + location.pathname, q = (s, r) => (r || document).querySelector(s);
+  const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, "0")).join("");
+  const hash = async (pin, salt) => {
+    const k = await crypto.subtle.importKey("raw", enc.encode(pin), "PBKDF2", false, ["deriveBits"]);
+    return hex(await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: enc.encode(salt), iterations: 100000 }, k, 256));
+  };
+  const rd = (n, k) => { try { return window[n].getItem(k); } catch { return null; } };
+  const wr = (n, k, v) => { try { window[n].setItem(k, v); } catch {} };
+  const ok = () => rd("sessionStorage", ID + "_ok") === "1";
+  function minta(cfg, lanjut) {
+    if (q("#pg")) return;
+    const d = document.createElement("div");
+    d.id = "pg"; d.setAttribute("role", "dialog"); d.setAttribute("aria-modal", "true"); d.setAttribute("aria-labelledby", "pg-t");
+    d.innerHTML = `<style>#pg{position:fixed;inset:0;z-index:99999;display:grid;place-items:center;padding:1.2rem;background:rgba(10,6,4,.74);backdrop-filter:blur(8px);font:500 1rem/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;animation:pinf .4s ease both}@keyframes pinf{from{opacity:0}}
+#pg form{width:min(340px,100%);padding:1.8rem 1.5rem;border-radius:22px;background:#fffdf7;color:#2c2118;text-align:center;box-shadow:0 30px 80px rgba(0,0,0,.5);animation:pinu .5s cubic-bezier(.22,1,.36,1) both}@keyframes pinu{from{opacity:0;transform:translateY(20px) scale(.96)}}
+#pg .lk{width:54px;height:54px;margin:0 auto .6rem;border-radius:50%;display:grid;place-items:center;background:var(--c,#c9a96e);color:#2c2118}
+#pg h2{margin:.2rem 0;font-size:1.3rem}#pg p{margin:0 0 1rem;font-size:.88rem;opacity:.75}
+#pg input{width:100%;padding:.8rem;border:2px solid #d9cfbf;border-radius:14px;font:700 1.6rem/1 ui-monospace,Menlo,monospace;letter-spacing:.5em;text-align:center;background:#fff;color:#2c2118;box-sizing:border-box}
+#pg input:focus{outline:0;border-color:var(--c,#c9a96e)}#pg .er{min-height:1.4em;margin:.6rem 0 .2rem;font-size:.85rem;font-weight:700;color:#b3261e;opacity:1}
+#pg button{width:100%;margin-top:.5rem;padding:.8rem;border:0;border-radius:99px;font:700 .95rem system-ui,sans-serif;cursor:pointer;background:#2c2118;color:#fff}#pg button.x{background:none;color:#6b5b4b;font-weight:600;padding:.4rem}
+#pg button:disabled{opacity:.5;cursor:not-allowed}#pg form.sh{animation:pins .45s}@keyframes pins{20%,60%{transform:translateX(-8px)}40%,80%{transform:translateX(8px)}}
+@media(prefers-reduced-motion:reduce){#pg,#pg form{animation:none!important}}</style>
+<form autocomplete="off"><div class="lk"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></div>
+<h2 id="pg-t">Masukkan PIN</h2><p>Undangan ini dilindungi PIN. Cek PIN pada pesan undangan Anda.</p>
+<input id="pg-i" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="10" autocomplete="off" aria-label="PIN" required>
+<p class="er" id="pg-e" role="alert"></p><button type="submit">Buka undangan</button><button type="button" class="x">Batal</button></form>`;
+    const f = q("form", d), i = q("#pg-i", d), er = q("#pg-e", d), go = q("button[type=submit]", d);
+    let tm = 0;
+    const sisa = () => Math.max(0, Math.ceil(((+rd("localStorage", ID + "_u") || 0) - Date.now()) / 1000));
+    const tick = () => { clearTimeout(tm); const s = sisa(); go.disabled = s > 0; if (s > 0) { er.textContent = "Terlalu banyak percobaan. Coba lagi " + s + " detik."; tm = setTimeout(tick, 500); } else if (er.textContent.indexOf("Terlalu") === 0) er.textContent = ""; };
+    f.addEventListener("submit", async e => {
+      e.preventDefault(); if (sisa() > 0) return;
+      go.disabled = true; er.textContent = "";
+      let h = "";
+      try { h = await hash(i.value.trim(), cfg.pinSalt); } catch { er.textContent = "PIN butuh koneksi aman (https). Buka undangan lewat tautan resminya."; go.disabled = false; return; }
+      if (h === cfg.pinHash) { wr("sessionStorage", ID + "_ok", "1"); wr("localStorage", ID + "_n", "0"); clearTimeout(tm); d.remove(); lanjut(); return; }
+      const n = (+rd("localStorage", ID + "_n") || 0) + 1; wr("localStorage", ID + "_n", String(n));
+      if (n >= 5) wr("localStorage", ID + "_u", String(Date.now() + 30000 * Math.min(n - 4, 10)));
+      f.classList.remove("sh"); void f.offsetWidth; f.classList.add("sh");
+      er.textContent = "PIN salah. Periksa kembali pesan undangan Anda."; i.value = ""; i.focus(); go.disabled = false; tick();
+    });
+    q("button.x", d).addEventListener("click", () => { clearTimeout(tm); d.remove(); });
+    d.addEventListener("keydown", e => { if (e.key === "Escape") { clearTimeout(tm); d.remove(); } });
+    document.body.append(d); i.focus(); tick();
+  }
+  return { ok, minta, hash };
+})();
 const io = new IntersectionObserver(es => es.forEach(en => { if (en.isIntersecting) { en.target.classList.add("in"); io.unobserve(en.target); } }), { threshold: .15 });
 const watch = () => $$(".rv:not(.in)").forEach(el => io.observe(el));
 const DEMO = q.has("demo");
